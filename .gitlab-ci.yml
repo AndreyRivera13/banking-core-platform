@@ -1,0 +1,224 @@
+stages:
+  - test
+  - sonar
+  - build
+  - docker
+  - security
+  - deploy
+
+variables:
+  JAVA_VERSION: "21"
+  GRADLE_OPTS: "-Dorg.gradle.daemon=false -Dorg.gradle.parallel=true"
+  SERVICES: "ms-api-gateway ms-account-service ms-transaction-service ms-loan-service ms-fraud-service ms-notification-service"
+
+# ─── STAGE 1: TEST ────────────────────────────────────────────────────────────
+.test-template: &test-template
+  stage: test
+  image: eclipse-temurin:21-jdk-alpine
+  cache:
+    key: gradle-${CI_COMMIT_REF_SLUG}
+    paths:
+      - .gradle/
+  artifacts:
+    when: always
+    reports:
+      junit: "**/build/test-results/test/TEST-*.xml"
+    paths:
+      - "**/build/reports/"
+    expire_in: 7 days
+
+test:ms-api-gateway:
+  <<: *test-template
+  script:
+    - cd ms-api-gateway && ./gradlew test jacocoTestReport
+
+test:ms-account-service:
+  <<: *test-template
+  script:
+    - cd ms-account-service && ./gradlew test jacocoTestReport
+
+test:ms-transaction-service:
+  <<: *test-template
+  script:
+    - cd ms-transaction-service && ./gradlew test jacocoTestReport
+
+test:ms-loan-service:
+  <<: *test-template
+  script:
+    - cd ms-loan-service && ./gradlew test jacocoTestReport
+
+test:ms-fraud-service:
+  <<: *test-template
+  script:
+    - cd ms-fraud-service && ./gradlew test jacocoTestReport
+
+test:ms-notification-service:
+  <<: *test-template
+  script:
+    - cd ms-notification-service && ./gradlew test jacocoTestReport
+
+# ─── STAGE 2: SONAR ──────────────────────────────────────────────────────────
+sonar:
+  stage: sonar
+  image: eclipse-temurin:21-jdk-alpine
+  only:
+    - main
+    - develop
+  script:
+    - for svc in $SERVICES; do
+        cd $svc &&
+        ./gradlew sonar
+          -Dsonar.projectKey=banking-${svc}
+          -Dsonar.host.url=${SONAR_HOST_URL}
+          -Dsonar.login=${SONAR_TOKEN}
+          -Dsonar.coverage.jacoco.xmlReportPaths=**/build/reports/jacoco/test/jacocoTestReport.xml &&
+        cd ..;
+      done
+  needs:
+    - test:ms-api-gateway
+    - test:ms-account-service
+    - test:ms-transaction-service
+    - test:ms-loan-service
+    - test:ms-fraud-service
+    - test:ms-notification-service
+
+# ─── STAGE 3: BUILD ──────────────────────────────────────────────────────────
+.build-template: &build-template
+  stage: build
+  image: eclipse-temurin:21-jdk-alpine
+  artifacts:
+    paths:
+      - "**/build/libs/*.jar"
+    expire_in: 1 day
+
+build:ms-api-gateway:
+  <<: *build-template
+  script: cd ms-api-gateway && ./gradlew bootJar -x test
+
+build:ms-account-service:
+  <<: *build-template
+  script: cd ms-account-service && ./gradlew bootJar -x test
+
+build:ms-transaction-service:
+  <<: *build-template
+  script: cd ms-transaction-service && ./gradlew bootJar -x test
+
+build:ms-loan-service:
+  <<: *build-template
+  script: cd ms-loan-service && ./gradlew bootJar -x test
+
+build:ms-fraud-service:
+  <<: *build-template
+  script: cd ms-fraud-service && ./gradlew bootJar -x test
+
+build:ms-notification-service:
+  <<: *build-template
+  script: cd ms-notification-service && ./gradlew bootJar -x test
+
+# ─── STAGE 4: DOCKER ─────────────────────────────────────────────────────────
+.docker-template: &docker-template
+  stage: docker
+  image: docker:24
+  services:
+    - docker:24-dind
+  variables:
+    REGISTRY: ghcr.io/${CI_PROJECT_NAMESPACE}
+
+.docker-build: &docker-build
+  <<: *docker-template
+  script:
+    - docker login ghcr.io -u ${GITHUB_USER} -p ${GITHUB_TOKEN}
+    - docker build -t ${REGISTRY}/${SERVICE}:${CI_COMMIT_SHORT_SHA} ./${SERVICE}
+    - docker push ${REGISTRY}/${SERVICE}:${CI_COMMIT_SHORT_SHA}
+    - docker tag ${REGISTRY}/${SERVICE}:${CI_COMMIT_SHORT_SHA} ${REGISTRY}/${SERVICE}:latest
+    - docker push ${REGISTRY}/${SERVICE}:latest
+
+docker:ms-api-gateway:
+  <<: *docker-build
+  variables:
+    REGISTRY: ghcr.io/${CI_PROJECT_NAMESPACE}
+    SERVICE: ms-api-gateway
+
+docker:ms-account-service:
+  <<: *docker-build
+  variables:
+    REGISTRY: ghcr.io/${CI_PROJECT_NAMESPACE}
+    SERVICE: ms-account-service
+
+docker:ms-transaction-service:
+  <<: *docker-build
+  variables:
+    REGISTRY: ghcr.io/${CI_PROJECT_NAMESPACE}
+    SERVICE: ms-transaction-service
+
+docker:ms-loan-service:
+  <<: *docker-build
+  variables:
+    REGISTRY: ghcr.io/${CI_PROJECT_NAMESPACE}
+    SERVICE: ms-loan-service
+
+docker:ms-fraud-service:
+  <<: *docker-build
+  variables:
+    REGISTRY: ghcr.io/${CI_PROJECT_NAMESPACE}
+    SERVICE: ms-fraud-service
+
+docker:ms-notification-service:
+  <<: *docker-build
+  variables:
+    REGISTRY: ghcr.io/${CI_PROJECT_NAMESPACE}
+    SERVICE: ms-notification-service
+
+# ─── STAGE 5: SECURITY (Shift-Left) ─────────────────────────────────────────
+security:trivy-scan:
+  stage: security
+  image:
+    name: aquasec/trivy:latest
+    entrypoint: [""]
+  script:
+    - for svc in $SERVICES; do
+        echo "Scanning ${svc}..." &&
+        trivy image
+          --exit-code 1
+          --severity CRITICAL,HIGH
+          --format sarif
+          --output trivy-${svc}.sarif
+          ghcr.io/${CI_PROJECT_NAMESPACE}/${svc}:${CI_COMMIT_SHORT_SHA};
+      done
+  artifacts:
+    reports:
+      sast: "trivy-*.sarif"
+    expire_in: 7 days
+  allow_failure: false
+
+# ─── STAGE 6: DEPLOY ─────────────────────────────────────────────────────────
+deploy:staging:
+  stage: deploy
+  image: bitnami/kubectl:latest
+  environment:
+    name: staging
+  only:
+    - develop
+  script:
+    - for svc in $SERVICES; do
+        kubectl set image deployment/${svc}
+          ${svc}=ghcr.io/${CI_PROJECT_NAMESPACE}/${svc}:${CI_COMMIT_SHORT_SHA}
+          -n banking-staging;
+      done
+    - kubectl rollout status deployment -n banking-staging --timeout=5m
+
+deploy:production:
+  stage: deploy
+  image: bitnami/kubectl:latest
+  environment:
+    name: production
+  only:
+    - main
+  when: manual   # Aprobación manual para producción
+  script:
+    - for svc in $SERVICES; do
+        kubectl set image deployment/${svc}
+          ${svc}=ghcr.io/${CI_PROJECT_NAMESPACE}/${svc}:${CI_COMMIT_SHORT_SHA}
+          -n banking-prod;
+      done
+    - kubectl rollout status deployment -n banking-prod --timeout=10m

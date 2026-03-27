@@ -1,0 +1,44 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: ms-fraud-service
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://banking:banking123@localhost:27017/ms_fraud_db}
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:banking123}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: fraud-detection-group
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      properties:
+        spring.json.trusted.packages: "co.com.banking.*"
+    listener:
+      ack-mode: MANUAL_IMMEDIATE
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:banking}
+    password: ${RABBITMQ_PASSWORD:banking123}
+
+# RSocket
+spring.rsocket.server:
+  port: 7084
+  transport: tcp
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+
+logging:
+  level:
+    co.com.banking: DEBUG

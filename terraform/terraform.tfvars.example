@@ -1,0 +1,11 @@
+# Copiar este archivo como terraform.tfvars y completar los valores
+# NUNCA subir terraform.tfvars al repositorio
+
+project_name        = "banking-core-platform"
+aws_region          = "us-east-1"
+environment         = "staging"
+db_instance_class   = "db.t3.micro"
+db_username         = "banking"
+db_password         = "CAMBIAR_EN_SECRETS_MANAGER"
+acm_certificate_arn = "arn:aws:acm:us-east-1:123456789:certificate/xxx"
+ecr_registry        = "123456789.dkr.ecr.us-east-1.amazonaws.com"

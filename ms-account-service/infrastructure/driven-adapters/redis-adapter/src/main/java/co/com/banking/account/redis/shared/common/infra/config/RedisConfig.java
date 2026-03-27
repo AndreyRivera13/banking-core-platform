@@ -1,0 +1,30 @@
+package co.com.banking.account.redis.shared.common.infra.config;
+
+import co.com.banking.account.model.account.main.model.Account;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.connection.ReactiveRedisConnectionFactory;
+import org.springframework.data.redis.core.ReactiveRedisTemplate;
+import org.springframework.data.redis.serializer.Jackson2JsonRedisSerializer;
+import org.springframework.data.redis.serializer.RedisSerializationContext;
+import org.springframework.data.redis.serializer.StringRedisSerializer;
+
+@Configuration
+public class RedisConfig {
+
+    @Bean
+    public ReactiveRedisTemplate<String, Account> accountRedisTemplate(
+            ReactiveRedisConnectionFactory factory) {
+        ObjectMapper om = new ObjectMapper().registerModule(new JavaTimeModule());
+        Jackson2JsonRedisSerializer<Account> valueSerializer =
+                new Jackson2JsonRedisSerializer<>(om, Account.class);
+        RedisSerializationContext<String, Account> ctx =
+                RedisSerializationContext.<String, Account>newSerializationContext(
+                        new StringRedisSerializer())
+                        .value(valueSerializer)
+                        .build();
+        return new ReactiveRedisTemplate<>(factory, ctx);
+    }
+}

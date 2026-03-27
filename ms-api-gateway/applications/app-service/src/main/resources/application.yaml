@@ -1,0 +1,139 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: ms-api-gateway
+  cloud:
+    gateway:
+      routes:
+        # ── ms-account-service ─────────────────────────────────────────────
+        - id: account-service
+          uri: http://ms-account-service:8081
+          predicates:
+            - Path=/api/v1/accounts/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 100      # 100 req/s por usuario
+                redis-rate-limiter.burstCapacity: 150
+                key-resolver: "#{@userKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: account-service
+                fallbackUri: forward:/fallback/account
+            - name: Retry
+              args:
+                retries: 3
+                statuses: SERVICE_UNAVAILABLE,GATEWAY_TIMEOUT
+
+        # ── ms-transaction-service ─────────────────────────────────────────
+        - id: transaction-service
+          uri: http://ms-transaction-service:8082
+          predicates:
+            - Path=/api/v1/transactions/**
+          filters:
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 50       # Más conservador para transacciones
+                redis-rate-limiter.burstCapacity: 75
+                key-resolver: "#{@userKeyResolver}"
+            - name: CircuitBreaker
+              args:
+                name: transaction-service
+                fallbackUri: forward:/fallback/transaction
+
+        # ── ms-loan-service ────────────────────────────────────────────────
+        - id: loan-service
+          uri: http://ms-loan-service:8083
+          predicates:
+            - Path=/api/v1/loans/**
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: loan-service
+                fallbackUri: forward:/fallback/loan
+
+        # ── ms-fraud-service (solo interna, sin gateway externo) ───────────
+        - id: fraud-service-internal
+          uri: http://ms-fraud-service:8084
+          predicates:
+            - Path=/internal/fraud/**
+            - Header=X-Internal-Request, true   # Solo peticiones internas
+
+        # ── ms-notification-service ────────────────────────────────────────
+        - id: notification-service
+          uri: http://ms-notification-service:8085
+          predicates:
+            - Path=/api/v1/notifications/**
+          filters:
+            - name: CircuitBreaker
+              args:
+                name: notification-service
+                fallbackUri: forward:/fallback/notification
+
+# ── RESILIENCE4J ─────────────────────────────────────────────────────────────
+resilience4j:
+  circuitbreaker:
+    instances:
+      account-service:
+        slidingWindowSize: 10
+        failureRateThreshold: 50
+        waitDurationInOpenState: 10s
+        permittedNumberOfCallsInHalfOpenState: 3
+        automaticTransitionFromOpenToHalfOpenEnabled: true
+      transaction-service:
+        slidingWindowSize: 10
+        failureRateThreshold: 40          # Más estricto para transacciones
+        waitDurationInOpenState: 15s
+      loan-service:
+        slidingWindowSize: 5
+        failureRateThreshold: 50
+        waitDurationInOpenState: 30s
+      notification-service:
+        slidingWindowSize: 10
+        failureRateThreshold: 70          # Más tolerante — notificaciones no son críticas
+
+  # BULKHEAD: limita concurrencia por servicio (evita que un servicio lento
+  # agote todos los threads y afecte a los demás)
+  bulkhead:
+    instances:
+      transaction-service:
+        maxConcurrentCalls: 20
+        maxWaitDuration: 100ms
+      account-service:
+        maxConcurrentCalls: 50
+        maxWaitDuration: 50ms
+
+  # RETRY: reintentos automáticos con backoff exponencial
+  retry:
+    instances:
+      account-service:
+        maxAttempts: 3
+        waitDuration: 500ms
+        enableExponentialBackoff: true
+        exponentialBackoffMultiplier: 2
+
+# ── REDIS (Rate Limiting) ─────────────────────────────────────────────────────
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:banking123}
+
+# ── JWT ───────────────────────────────────────────────────────────────────────
+jwt:
+  secret: ${JWT_SECRET:banking-jwt-secret-key-very-long-for-hs256-algorithm}
+  expiration: 86400000    # 24 horas en ms
+
+# ── ACTUATOR ─────────────────────────────────────────────────────────────────
+# OWASP A05: exponer solo endpoints seguros
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,circuitbreakers
+  endpoint:
+    health:
+      show-details: when-authorized

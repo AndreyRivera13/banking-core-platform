@@ -1,0 +1,37 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: ms-account-service
+  r2dbc:
+    url: r2dbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:ms_account_db}
+    username: ${DB_USER:banking}
+    password: ${DB_PASSWORD:banking123}
+    pool:
+      initial-size: 5
+      max-size: 20
+  data:
+    mongodb:
+      uri: ${MONGODB_URI:mongodb://banking:banking123@localhost:27017/ms_account_db}
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:banking123}
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: when-authorized
+
+logging:
+  level:
+    co.com.banking: DEBUG
+    org.springframework.r2dbc: INFO

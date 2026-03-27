@@ -1,0 +1,25 @@
+# Build
+**/build/
+**/.gradle/
+**/out/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.class
+
+# Secrets — nunca subir al repo
+.env
+terraform/*.tfvars
+!terraform/terraform.tfvars.example
+terraform/.terraform/
+terraform/terraform.tfstate
+terraform/terraform.tfstate.backup
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
